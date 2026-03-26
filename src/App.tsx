@@ -16,7 +16,6 @@ import {
   onSnapshot, 
   Timestamp,
   getDocFromServer,
-  writeBatch,
   orderBy,
   limit
 } from 'firebase/firestore';
@@ -27,7 +26,6 @@ import {
   User,
   signOut
 } from 'firebase/auth';
-import { GoogleGenAI, Modality } from "@google/genai";
 import { db, auth } from './firebase';
 import { 
   ResponsiveContainer, 
@@ -46,7 +44,6 @@ import {
   XCircle, 
   RefreshCw, 
   Download,
-  Play, 
   History,
   Settings,
   LogOut,
@@ -69,6 +66,7 @@ interface Word {
   example: string;
   partOfSpeech: string;
   level: string;
+  word_key: string;
 }
 
 interface UserProgress {
@@ -82,9 +80,17 @@ interface UserProgress {
   nextReview?: Timestamp;
 }
 
+interface UserHistory {
+  id: string;
+  userId: string;
+  day: string;
+  mastered: number;
+  learning: number;
+  mistakes: number;
+  timestamp: Timestamp;
+}
+
 // --- Constants ---
-const GENAI_MODEL = "gemini-3-flash-preview";
-const TTS_MODEL = "gemini-2.5-flash-preview-tts";
 
 // --- Error Handling ---
 enum OperationType {
@@ -201,6 +207,7 @@ function App() {
   const [user, setUser] = useState<User | null>(null);
   const [words, setWords] = useState<Word[]>([]);
   const [progress, setProgress] = useState<Record<string, UserProgress>>({});
+  const [historyData, setHistoryData] = useState<UserHistory[]>([]);
   const [loading, setLoading] = useState(true);
   const [gameMode, setGameMode] = useState<'menu' | 'quiz' | 'review' | 'summary' | 'report' | 'leaderboard'>('menu');
   const [leaderboardData, setLeaderboardData] = useState<any[]>([]);
@@ -211,20 +218,19 @@ function App() {
   const [isCorrect, setIsCorrect] = useState<boolean | null>(null);
   const [selectedAnswer, setSelectedAnswer] = useState<string | null>(null);
   const [options, setOptions] = useState<string[]>([]);
-  const [isSeeding, setIsSeeding] = useState(false);
-  const [seedProgress, setSeedProgress] = useState({ current: 0, total: 1200 });
   const [error, setError] = useState<string | null>(null);
   const [quizStartTime, setQuizStartTime] = useState<number | null>(null);
   const [quizDuration, setQuizDuration] = useState<number | null>(null);
   const [quizScore, setQuizScore] = useState(0);
   const autoNextTimer = useRef<NodeJS.Timeout | null>(null);
   const unsubscribeRef = useRef<(() => void) | null>(null);
+  const historyUnsubscribeRef = useRef<(() => void) | null>(null);
 
   // --- Firebase Auth ---
   useEffect(() => {
     const testConnection = async () => {
       try {
-        await getDocFromServer(doc(db, 'words', 'connection-test'));
+        await getDocFromServer(doc(db, '1200_words', 'connection-test'));
       } catch (error) {
         if (error instanceof Error && error.message.includes('the client is offline')) {
           console.error("Please check your Firebase configuration.");
@@ -244,8 +250,13 @@ function App() {
           unsubscribeRef.current();
           unsubscribeRef.current = null;
         }
+        if (historyUnsubscribeRef.current) {
+          historyUnsubscribeRef.current();
+          historyUnsubscribeRef.current = null;
+        }
         setWords([]);
         setProgress({});
+        setHistoryData([]);
         setLoading(false);
       }
     });
@@ -253,6 +264,9 @@ function App() {
       unsubscribeAuth();
       if (unsubscribeRef.current) {
         unsubscribeRef.current();
+      }
+      if (historyUnsubscribeRef.current) {
+        historyUnsubscribeRef.current();
       }
     };
   }, []);
@@ -276,17 +290,22 @@ function App() {
       unsubscribeRef.current();
       unsubscribeRef.current = null;
     }
+    if (historyUnsubscribeRef.current) {
+      historyUnsubscribeRef.current();
+      historyUnsubscribeRef.current = null;
+    }
 
     setLoading(true);
     try {
       // Fetch words
+      const wordsPath = '1200_words';
       let wordsSnap;
       try {
-        wordsSnap = await getDocs(collection(db, 'words'));
+        wordsSnap = await getDocs(collection(db, wordsPath));
       } catch (err) {
         // Only handle error if we are still logged in
         if (auth.currentUser) {
-          handleFirestoreError(err, OperationType.GET, 'words');
+          handleFirestoreError(err, OperationType.GET, wordsPath);
         }
         return;
       }
@@ -312,6 +331,25 @@ function App() {
       });
 
       unsubscribeRef.current = unsubscribe;
+
+      // Fetch history (real-time, last 7 entries)
+      const historyPath = 'userHistory';
+      const historyQ = query(
+        collection(db, historyPath), 
+        where('userId', '==', uid),
+        orderBy('timestamp', 'desc'),
+        limit(7)
+      );
+      const historyUnsubscribe = onSnapshot(historyQ, (snapshot) => {
+        const history = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as UserHistory));
+        // Sort by day ascending for the chart
+        setHistoryData(history.reverse());
+      }, (err) => {
+        if (auth.currentUser) {
+          handleFirestoreError(err, OperationType.GET, historyPath);
+        }
+      });
+      historyUnsubscribeRef.current = historyUnsubscribe;
     } catch (err) {
       if (auth.currentUser) {
         console.error("Fetch Data Error:", err);
@@ -352,8 +390,21 @@ function App() {
         masteredCount: stats.mastered,
         lastUpdated: Timestamp.now()
       }, { merge: true });
+
+      // Update History Snapshot
+      const today = new Date().toISOString().split('T')[0];
+      const historyId = `${user.uid}_${today}`;
+      const historyRef = doc(db, 'userHistory', historyId);
+      await setDoc(historyRef, {
+        userId: user.uid,
+        day: today,
+        mastered: stats.mastered,
+        learning: stats.learning,
+        mistakes: stats.mistakes,
+        timestamp: Timestamp.now()
+      }, { merge: true });
     } catch (err) {
-      console.error("Update User Stats Error:", err);
+      console.error("Update User Stats/History Error:", err);
     }
   };
 
@@ -363,69 +414,6 @@ function App() {
       return () => unsubscribe();
     }
   }, [gameMode]);
-
-  // --- Database Initialization (Gemini) ---
-  const initializeLibrary = async () => {
-    if (!user) return;
-    setIsSeeding(true);
-    setError(null);
-    setSeedProgress({ current: 0, total: 1200 });
-
-    try {
-      const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY! });
-      const BATCH_SIZE = 100;
-      const TOTAL_TARGET = 1200;
-      let currentCount = words.length;
-
-      while (currentCount < TOTAL_TARGET) {
-        const remaining = TOTAL_TARGET - currentCount;
-        const countToFetch = Math.min(BATCH_SIZE, remaining);
-        
-        const existingWordNames = words.map(w => w.word.toLowerCase());
-        const excludeList = existingWordNames.length > 0 ? `。請避開以下已有的單字：${existingWordNames.slice(-100).join(', ')}。` : "";
-
-        const response = await ai.models.generateContent({
-          model: GENAI_MODEL,
-          contents: `請提供 ${countToFetch} 個國中會考必背單字（1200單字中的一部分），以 JSON 格式返回，包含：word, translation, example (英文例句), partOfSpeech, level (A/B/C)。格式如下：[{word: 'apple', translation: '蘋果', example: 'I like apples.', partOfSpeech: 'noun', level: 'A'}]。請確保 JSON 格式正確${excludeList}`,
-          config: { responseMimeType: "application/json" }
-        });
-
-        const text = response.text || "[]";
-        const data = JSON.parse(text);
-        
-        if (!Array.isArray(data) || data.length === 0) break;
-
-        // Filter out duplicates
-        const newWords = data.filter(item => !existingWordNames.includes(item.word.toLowerCase()));
-
-        if (newWords.length > 0) {
-          const batch = writeBatch(db);
-          newWords.forEach(item => {
-            const docRef = doc(collection(db, 'words'));
-            batch.set(docRef, item);
-          });
-          await batch.commit();
-          currentCount += newWords.length;
-          setSeedProgress({ current: currentCount, total: TOTAL_TARGET });
-          
-          // Local update to avoid re-fetching everything
-          const wordsSnap = await getDocs(collection(db, 'words'));
-          const wordsList = wordsSnap.docs.map(doc => ({ id: doc.id, ...doc.data() } as Word));
-          setWords(wordsList);
-        } else {
-          // If AI keeps giving duplicates, stop to avoid infinite loop
-          break;
-        }
-      }
-      
-      setError(null);
-    } catch (err) {
-      console.error("Init Error:", err);
-      setError("初始化單字庫失敗，請檢查網路連線或 API 金鑰。");
-    } finally {
-      setIsSeeding(false);
-    }
-  };
 
   // --- TTS & Sound Effects ---
   const playEffect = (type: 'wrong') => {
@@ -502,7 +490,7 @@ function App() {
     }
 
     if (pool.length < 4) {
-      setError(mode === 'mistakes' ? "你目前沒有錯誤的單字，請先練習！" : "單字庫不足，請先生成單字。");
+      setError(mode === 'mistakes' ? "你目前沒有錯誤的單字，請先練習！" : "單字庫不足，請確認後台資料庫已匯入 1200 單字。");
       return;
     }
 
@@ -681,10 +669,10 @@ function App() {
   };
 
   useEffect(() => {
-    if (user && stats.mastered > 0) {
+    if (user) {
       updateUserStats();
     }
-  }, [stats.mastered, user]);
+  }, [stats.mastered, stats.learning, stats.mistakes, user]);
 
   if (loading) {
     return (
@@ -723,16 +711,6 @@ function App() {
 
   const level = Math.floor(stats.mastered / 50) + 1;
   const nextLevelXP = level * 50;
-
-  const mockHistoryData = [
-    { day: 'Mon', mastered: 10, learning: 20, mistakes: 5 },
-    { day: 'Tue', mastered: 15, learning: 25, mistakes: 8 },
-    { day: 'Wed', mastered: 25, learning: 30, mistakes: 4 },
-    { day: 'Thu', mastered: 40, learning: 35, mistakes: 10 },
-    { day: 'Fri', mastered: 55, learning: 40, mistakes: 6 },
-    { day: 'Sat', mastered: 70, learning: 45, mistakes: 3 },
-    { day: 'Sun', mastered: 85, learning: 50, mistakes: 7 },
-  ];
 
   return (
     <div className="min-h-screen bg-[#b4d9e2] text-[#1a1a1a] font-sans border-[6px] border-[#e1e64c] rounded-[34px]" style={{ borderStyle: 'inset' }}>
@@ -814,24 +792,7 @@ function App() {
                       <BookOpen className="w-8 h-8 text-orange-600" />
                     </div>
                     <h3 className="text-2xl font-serif font-bold mb-3">單字庫目前是空的</h3>
-                    <p className="text-[#5A5A40] mb-8">點擊下方按鈕，一鍵匯入國中會考 1200 核心單字庫。</p>
-                    <button 
-                      onClick={initializeLibrary}
-                      disabled={isSeeding}
-                      className="w-full bg-[#5A5A40] text-white rounded-full py-4 font-medium hover:bg-[#4A4A30] transition-colors flex items-center justify-center gap-3"
-                    >
-                      {isSeeding ? (
-                        <>
-                          <RefreshCw className="w-5 h-5 animate-spin" />
-                          正在初始化 ({seedProgress.current} / {seedProgress.total})
-                        </>
-                      ) : (
-                        <>
-                          <Play className="w-5 h-5" />
-                          一鍵匯入 1200 核心單字庫
-                        </>
-                      )}
-                    </button>
+                    <p className="text-[#5A5A40]">請確認後台資料庫已匯入 1200 單字。</p>
                   </div>
                 ) : (
                   <>
@@ -894,26 +855,6 @@ function App() {
                           <span className="text-sm font-bold text-white">單字庫</span>
                         </button>
                       </div>
-
-                      {words.length < 1200 && (
-                        <button 
-                          onClick={initializeLibrary}
-                          disabled={isSeeding}
-                          className="w-full border-2 border-[#5A5A40] text-[#5A5A40] rounded-full py-2 font-medium hover:bg-[#5A5A40] hover:text-white transition-all disabled:opacity-50 flex items-center justify-center gap-2"
-                        >
-                          {isSeeding ? (
-                            <>
-                              <RefreshCw className="w-4 h-4 animate-spin" />
-                              正在同步 ({seedProgress.current}/1200)
-                            </>
-                          ) : (
-                            <>
-                              <RefreshCw className="w-4 h-4" />
-                              繼續同步至 1200 單字
-                            </>
-                          )}
-                        </button>
-                      )}
                     </div>
                   </>
                 )}
@@ -1025,7 +966,7 @@ function App() {
                 <div className="h-[300px] w-full">
                   <h4 className="text-sm font-bold text-[#5A5A40] mb-4 uppercase tracking-wider">學習趨勢圖 (過去 7 日)</h4>
                   <ResponsiveContainer width="100%" height="100%">
-                    <AreaChart data={mockHistoryData}>
+                    <AreaChart data={historyData}>
                       <defs>
                         <linearGradient id="colorMasteredReport" x1="0" y1="0" x2="0" y2="1">
                           <stop offset="5%" stopColor="#10B981" stopOpacity={0.3}/>

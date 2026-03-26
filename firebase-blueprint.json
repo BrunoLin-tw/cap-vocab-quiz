@@ -9,9 +9,10 @@
         "translation": { "type": "string", "description": "The Chinese translation." },
         "example": { "type": "string", "description": "An example sentence using the word." },
         "partOfSpeech": { "type": "string", "description": "The part of speech (e.g., noun, verb)." },
-        "level": { "type": "string", "description": "Difficulty level or category." }
+        "level": { "type": "string", "description": "Difficulty level or category." },
+        "word_key": { "type": "string", "description": "A unique key for the word." }
       },
-      "required": ["word", "translation"]
+      "required": ["word", "translation", "word_key"]
     },
     "UserProgress": {
       "title": "UserProgress",
@@ -40,11 +41,26 @@
         "lastUpdated": { "type": "string", "format": "date-time", "description": "When the stats were last updated." }
       },
       "required": ["userId", "displayName", "masteredCount"]
+    },
+    "UserHistory": {
+      "title": "UserHistory",
+      "description": "Daily snapshot of user progress for trend charts.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "The UID of the user." },
+        "day": { "type": "string", "description": "The date in YYYY-MM-DD format." },
+        "mastered": { "type": "integer", "description": "Number of words mastered on this day." },
+        "learning": { "type": "integer", "description": "Number of words in learning on this day." },
+        "mistakes": { "type": "integer", "description": "Total mistakes recorded up to this day." },
+        "timestamp": { "type": "string", "format": "date-time", "description": "Firestore timestamp for sorting." }
+      },
+      "required": ["userId", "day", "mastered", "learning", "mistakes", "timestamp"]
     }
   },
   "firestore": {
-    "/words": { "schema": "Word", "description": "Collection of all 1200 CAP words." },
+    "/1200_words": { "schema": "Word", "description": "Collection of all 1200 CAP words." },
     "/userProgress": { "schema": "UserProgress", "description": "Tracks user-specific progress on words." },
-    "/userStats": { "schema": "UserStats", "description": "Aggregated user stats for leaderboard." }
+    "/userStats": { "schema": "UserStats", "description": "Aggregated user stats for leaderboard." },
+    "/userHistory": { "schema": "UserHistory", "description": "Daily snapshots of progress for charts." }
   }
 }

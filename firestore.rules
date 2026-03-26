@@ -6,13 +6,14 @@ service cloud.firestore {
     // Assumed Data Model
     // ===============================================================
     //
-    // Collection: words
+    // Collection: 1200_words
     // Fields:
     //   - word: string (required)
     //   - translation: string (required)
     //   - example: string (optional)
     //   - partOfSpeech: string (optional)
     //   - level: string (optional)
+    //   - word_key: string (required)
     //
     // Collection: userProgress
     // Fields:
@@ -44,7 +45,8 @@ service cloud.firestore {
 
     function isValidWord(data) {
       return data.word is string && data.word.size() > 0 && data.word.size() < 100 &&
-             data.translation is string && data.translation.size() > 0 && data.translation.size() < 200;
+             data.translation is string && data.translation.size() > 0 && data.translation.size() < 200 &&
+             data.word_key is string && data.word_key.size() > 0;
     }
 
     function isValidProgress(data) {
@@ -60,13 +62,21 @@ service cloud.firestore {
              data.masteredCount is number && data.masteredCount >= 0;
     }
 
+    function isValidHistory(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.day is string && data.day.matches("^\\d{4}-\\d{2}-\\d{2}$") &&
+             data.mastered is int && data.mastered >= 0 &&
+             data.learning is int && data.learning >= 0 &&
+             data.mistakes is int && data.mistakes >= 0;
+    }
+
     // Rules
     function isAdmin() {
       return isAuthenticated() &&
         (request.auth.token.email == "lin.bruno@gmail.com" && request.auth.token.email_verified == true);
     }
 
-    match /words/{wordId} {
+    match /1200_words/{wordId} {
       allow read: if true; // Publicly readable for the game
       allow write: if isAdmin(); // Only admin can seed or edit words
     }
@@ -82,6 +92,11 @@ service cloud.firestore {
       allow get, list: if isAuthenticated(); // Everyone can see the leaderboard
       allow create: if isAuthenticated() && isOwner(userId) && isValidUserStats(request.resource.data);
       allow update: if isAuthenticated() && isOwner(userId) && isValidUserStats(request.resource.data);
+    }
+
+    match /userHistory/{historyId} {
+      allow read: if isAuthenticated() && (resource == null || resource.data.userId == request.auth.uid);
+      allow create, update: if isAuthenticated() && request.resource.data.userId == request.auth.uid && isValidHistory(request.resource.data);
     }
   }
 }
