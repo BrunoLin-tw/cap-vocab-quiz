@@ -1,0 +1,87 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // ===============================================================
+    // Assumed Data Model
+    // ===============================================================
+    //
+    // Collection: words
+    // Fields:
+    //   - word: string (required)
+    //   - translation: string (required)
+    //   - example: string (optional)
+    //   - partOfSpeech: string (optional)
+    //   - level: string (optional)
+    //
+    // Collection: userProgress
+    // Fields:
+    //   - userId: string (required)
+    //   - wordId: string (required)
+    //   - status: string (required, enum: ['new', 'learning', 'mastered'])
+    //   - mistakeCount: int (required)
+    //   - lastReviewed: timestamp (optional)
+    //   - nextReview: timestamp (optional)
+    //
+    // Collection: userStats
+    // Fields:
+    //   - userId: string (required)
+    //   - displayName: string (required)
+    //   - photoURL: string (optional)
+    //   - masteredCount: int (required)
+    //   - lastUpdated: timestamp (optional)
+    //
+    // ===============================================================
+
+    // Helper Functions
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isValidWord(data) {
+      return data.word is string && data.word.size() > 0 && data.word.size() < 100 &&
+             data.translation is string && data.translation.size() > 0 && data.translation.size() < 200;
+    }
+
+    function isValidProgress(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.wordId is string &&
+             data.status in ['new', 'learning', 'mastered'] &&
+             data.mistakeCount is int && data.mistakeCount >= 0;
+    }
+
+    function isValidUserStats(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.displayName is string && data.displayName.size() > 0 && data.displayName.size() < 100 &&
+             data.masteredCount is number && data.masteredCount >= 0;
+    }
+
+    // Rules
+    function isAdmin() {
+      return isAuthenticated() &&
+        (request.auth.token.email == "lin.bruno@gmail.com" && request.auth.token.email_verified == true);
+    }
+
+    match /words/{wordId} {
+      allow read: if true; // Publicly readable for the game
+      allow write: if isAdmin(); // Only admin can seed or edit words
+    }
+
+    match /userProgress/{progressId} {
+      allow read: if isAuthenticated() && (resource == null || resource.data.userId == request.auth.uid);
+      allow create: if isAuthenticated() && isValidProgress(request.resource.data);
+      allow update: if isAuthenticated() && isOwner(resource.data.userId) && isValidProgress(request.resource.data);
+      allow delete: if isAuthenticated() && isOwner(resource.data.userId);
+    }
+
+    match /userStats/{userId} {
+      allow get, list: if isAuthenticated(); // Everyone can see the leaderboard
+      allow create: if isAuthenticated() && isOwner(userId) && isValidUserStats(request.resource.data);
+      allow update: if isAuthenticated() && isOwner(userId) && isValidUserStats(request.resource.data);
+    }
+  }
+}

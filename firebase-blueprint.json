@@ -1,0 +1,50 @@
+{
+  "entities": {
+    "Word": {
+      "title": "Word",
+      "description": "A vocabulary word for the CAP exam.",
+      "type": "object",
+      "properties": {
+        "word": { "type": "string", "description": "The English word." },
+        "translation": { "type": "string", "description": "The Chinese translation." },
+        "example": { "type": "string", "description": "An example sentence using the word." },
+        "partOfSpeech": { "type": "string", "description": "The part of speech (e.g., noun, verb)." },
+        "level": { "type": "string", "description": "Difficulty level or category." }
+      },
+      "required": ["word", "translation"]
+    },
+    "UserProgress": {
+      "title": "UserProgress",
+      "description": "Tracks a user's progress on a specific word.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "The UID of the user." },
+        "wordId": { "type": "string", "description": "The ID of the word." },
+        "status": { "type": "string", "enum": ["new", "learning", "mastered"], "description": "The learning status." },
+        "level": { "type": "integer", "description": "Proficiency level from -3 to 3." },
+        "mistakeCount": { "type": "integer", "description": "How many times the user got this word wrong." },
+        "lastReviewed": { "type": "string", "format": "date-time", "description": "When the word was last reviewed." },
+        "nextReview": { "type": "string", "format": "date-time", "description": "When the word should be reviewed next (spaced repetition)." }
+      },
+      "required": ["userId", "wordId", "status", "level"]
+    },
+    "UserStats": {
+      "title": "UserStats",
+      "description": "Aggregated stats for a user, used for leaderboards.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "The UID of the user." },
+        "displayName": { "type": "string", "description": "The user's display name." },
+        "photoURL": { "type": "string", "description": "The user's photo URL." },
+        "masteredCount": { "type": "integer", "description": "Total words mastered by the user." },
+        "lastUpdated": { "type": "string", "format": "date-time", "description": "When the stats were last updated." }
+      },
+      "required": ["userId", "displayName", "masteredCount"]
+    }
+  },
+  "firestore": {
+    "/words": { "schema": "Word", "description": "Collection of all 1200 CAP words." },
+    "/userProgress": { "schema": "UserProgress", "description": "Tracks user-specific progress on words." },
+    "/userStats": { "schema": "UserStats", "description": "Aggregated user stats for leaderboard." }
+  }
+}
